@@ -34,4 +34,9 @@ class Organization extends Model
     {
         return $this->hasMany(PackagePurchase::class);
     }
+
+    public function calls(): HasMany
+    {
+        return $this->hasMany(Call::class);
+    }
 }
