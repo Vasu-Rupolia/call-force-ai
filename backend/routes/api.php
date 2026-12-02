@@ -8,6 +8,9 @@ use App\Http\Controllers\Api\PackageController;
 use App\Http\Controllers\Api\RazorpayWebhookController;
 use App\Http\Controllers\Api\CheckoutController;
 use App\Http\Controllers\Api\PackagePurchaseController;
+use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\FinanceController;
+use App\Http\Controllers\Api\CampaignController;
 
 Route::post('/login', [AuthController::class, 'login']);
 
@@ -55,5 +58,28 @@ Route::middleware('auth:sanctum')->group(function () {
             PackagePurchaseController::class,
             'show'
         ]);
+    });
+
+    Route::middleware('role:super_admin,finance,support')->get(
+        '/dashboard',
+        [DashboardController::class, 'index']
+    );
+
+    Route::middleware('role:super_admin,finance')->group(function () {
+        Route::get('/finance/ledger', [FinanceController::class, 'index']);
+        Route::get('/finance/export', [FinanceController::class, 'export']);
+        Route::get('/finance/summary', [FinanceController::class, 'summary']);
+    });
+
+    Route::middleware('role:super_admin,support')->group(function () {
+        Route::get('/campaigns', [CampaignController::class, 'index']);
+        Route::post('/campaigns', [CampaignController::class, 'store']);
+        Route::get('/campaigns/{campaign}', [CampaignController::class, 'show']);
+        Route::post('/campaigns/{campaign}/start', [CampaignController::class, 'start']);
+        Route::post('/campaigns/{campaign}/pause', [CampaignController::class, 'pause']);
+        Route::post('/campaigns/{campaign}/resume', [CampaignController::class, 'resume']);
+        Route::post('/campaigns/{campaign}/stop', [CampaignController::class, 'stop']);
+        Route::get('/campaigns/{campaign}/progress', [CampaignController::class, 'progress']);
+        Route::get('/campaigns/{campaign}/contacts', [CampaignController::class, 'contacts']);
     });
 });
