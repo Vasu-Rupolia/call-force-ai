@@ -4,6 +4,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import AdminLayout from './components/AdminLayout'
 import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
+import OrganizationsPage from './pages/OrganizationsPage'
 import ModulePlaceholder from './pages/ModulePlaceholder'
 
 function RoleRoute({ roles }: { roles: string[] }) {
@@ -16,6 +17,16 @@ function RoleRoute({ roles }: { roles: string[] }) {
   return <ModulePlaceholder />
 }
 
+function OrganizationsRoute() {
+  const { user } = useAuth()
+
+  if (!user || !['super_admin', 'support'].includes(user.role)) {
+    return <Navigate to="/" replace />
+  }
+
+  return <OrganizationsPage />
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -25,7 +36,7 @@ function AppRoutes() {
         <Route element={<AdminLayout />}>
           <Route index element={<DashboardPage />} />
 
-          <Route path="/organizations" element={<RoleRoute roles={['super_admin', 'support']} />} />
+          <Route path="/organizations" element={<OrganizationsRoute />} />
           <Route path="/agents" element={<RoleRoute roles={['super_admin', 'support']} />} />
           <Route path="/packages" element={<RoleRoute roles={['super_admin', 'support']} />} />
           <Route path="/purchases" element={<RoleRoute roles={['super_admin', 'finance', 'support']} />} />
