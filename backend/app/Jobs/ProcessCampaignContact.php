@@ -17,13 +17,17 @@ class ProcessCampaignContact implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    // Lock contention can release and retry the job indefinitely.
     public int $tries = 0;
 
     public int $timeout = 30;
 
-    public int $maxExceptions = 5;
+    // Actual exceptions are limited to three.
+    public int $maxExceptions = 3;
 
     private const MAX_CONCURRENT_CALLS = 3;
+
+    private const LOCK_SECONDS = 45;
 
     public function __construct(public int $contactId) {}
 
@@ -32,10 +36,12 @@ class ProcessCampaignContact implements ShouldQueue
         // Prevent duplicate jobs from processing the same contact.
         $contactLock = Cache::lock(
             "campaign-contact-{$this->contactId}",
-            45
+            self::LOCK_SECONDS
         );
 
         if (!$contactLock->get()) {
+            // Do not discard the job when another worker owns the lock.
+            $this->release(5);
             return;
         }
 
@@ -55,6 +61,7 @@ class ProcessCampaignContact implements ShouldQueue
 
             $organizationId = $contact->campaign->organization_id;
 
+            // Allow a maximum of three concurrent calls per organization.
             for (
                 $slot = 1;
                 $slot <= self::MAX_CONCURRENT_CALLS;
@@ -62,7 +69,7 @@ class ProcessCampaignContact implements ShouldQueue
             ) {
                 $candidate = Cache::lock(
                     "campaign-org-{$organizationId}-slot-{$slot}",
-                    120
+                    self::LOCK_SECONDS
                 );
 
                 if ($candidate->get()) {
@@ -89,20 +96,28 @@ class ProcessCampaignContact implements ShouldQueue
 
     private function processCall(): void
     {
-        $contactData = DB::transaction(function () {
+        $campaignId = CampaignContact::whereKey($this->contactId)
+            ->value('campaign_id');
+
+        if (!$campaignId) {
+            return;
+        }
+
+        // Lock campaign first, then contact, consistently.
+        $contactData = DB::transaction(function () use ($campaignId) {
+            $campaign = Campaign::whereKey($campaignId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$campaign) {
+                return null;
+            }
+
             $contact = CampaignContact::whereKey($this->contactId)
                 ->lockForUpdate()
                 ->first();
 
             if (!$contact) {
-                return null;
-            }
-
-            $campaign = Campaign::whereKey($contact->campaign_id)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$campaign) {
                 return null;
             }
 
@@ -173,11 +188,15 @@ class ProcessCampaignContact implements ShouldQueue
                 ->lockForUpdate()
                 ->first();
 
+            if (!$campaign) {
+                return;
+            }
+
             $contact = CampaignContact::whereKey($contactData['contact_id'])
                 ->lockForUpdate()
                 ->first();
 
-            if (!$campaign || !$contact || $contact->status !== 'calling') {
+            if (!$contact || $contact->status !== 'calling') {
                 return;
             }
 
@@ -214,31 +233,43 @@ class ProcessCampaignContact implements ShouldQueue
 
             $campaign->refresh();
 
-            if ($campaign->processed_contacts >= $campaign->total_contacts) {
-                $campaign->update([
-                    'status' => 'completed',
-                    'completed_at' => now(),
-                ]);
-            }
+            $this->completeCampaignIfFinished($campaign);
         });
+    }
+
+    private function completeCampaignIfFinished(Campaign $campaign): void
+    {
+        if ($campaign->processed_contacts >= $campaign->total_contacts) {
+            $campaign->update([
+                'status' => 'completed',
+                'completed_at' => now(),
+            ]);
+        }
     }
 
     public function failed(Throwable $exception): void
     {
-        DB::transaction(function () use ($exception) {
+        $campaignId = CampaignContact::whereKey($this->contactId)
+            ->value('campaign_id');
+
+        if (!$campaignId) {
+            return;
+        }
+
+        DB::transaction(function () use ($exception, $campaignId) {
+            $campaign = Campaign::whereKey($campaignId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$campaign) {
+                return;
+            }
+
             $contact = CampaignContact::whereKey($this->contactId)
                 ->lockForUpdate()
                 ->first();
 
             if (!$contact || $contact->status !== 'calling') {
-                return;
-            }
-
-            $campaign = Campaign::whereKey($contact->campaign_id)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$campaign) {
                 return;
             }
 
@@ -275,12 +306,7 @@ class ProcessCampaignContact implements ShouldQueue
 
             $campaign->refresh();
 
-            if ($campaign->processed_contacts >= $campaign->total_contacts) {
-                $campaign->update([
-                    'status' => 'completed',
-                    'completed_at' => now(),
-                ]);
-            }
+            $this->completeCampaignIfFinished($campaign);
         });
     }
 }
