@@ -1,4 +1,3 @@
-
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
@@ -7,6 +6,8 @@ import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
 import OrganizationsPage from './pages/OrganizationsPage'
 import AgentsPage from './pages/AgentsPage'
+import PackagesPage from './pages/PackagesPage'
+import PurchasesPage from './pages/PurchasesPage'
 import ModulePlaceholder from './pages/ModulePlaceholder'
 
 function RoleRoute({ roles }: { roles: string[] }) {
@@ -39,6 +40,26 @@ function AgentsRoute() {
   return <AgentsPage />
 }
 
+function PackagesRoute() {
+  const { user } = useAuth()
+
+  if (!user || !['super_admin', 'support'].includes(user.role)) {
+    return <Navigate to="/" replace />
+  }
+
+  return <PackagesPage />
+}
+
+function PurchasesRoute() {
+  const { user } = useAuth()
+
+  if (!user || !['super_admin', 'finance', 'support'].includes(user.role)) {
+    return <Navigate to="/" replace />
+  }
+
+  return <PurchasesPage />
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -50,8 +71,8 @@ function AppRoutes() {
 
           <Route path="/organizations" element={<OrganizationsRoute />} />
           <Route path="/agents" element={<AgentsRoute />} />
-          <Route path="/packages" element={<RoleRoute roles={['super_admin', 'support']} />} />
-          <Route path="/purchases" element={<RoleRoute roles={['super_admin', 'finance', 'support']} />} />
+          <Route path="/packages" element={<PackagesRoute />} />
+          <Route path="/purchases" element={<PurchasesRoute />} />
           <Route path="/finance" element={<RoleRoute roles={['super_admin', 'finance']} />} />
           <Route path="/campaigns" element={<RoleRoute roles={['super_admin', 'support']} />} />
         </Route>
