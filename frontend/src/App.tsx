@@ -8,6 +8,7 @@ import OrganizationsPage from './pages/OrganizationsPage'
 import AgentsPage from './pages/AgentsPage'
 import PackagesPage from './pages/PackagesPage'
 import PurchasesPage from './pages/PurchasesPage'
+import FinancePage from './pages/FinancePage'
 import ModulePlaceholder from './pages/ModulePlaceholder'
 
 function RoleRoute({ roles }: { roles: string[] }) {
@@ -60,6 +61,16 @@ function PurchasesRoute() {
   return <PurchasesPage />
 }
 
+function FinanceRoute() {
+  const { user } = useAuth()
+
+  if (!user || !['super_admin', 'finance'].includes(user.role)) {
+    return <Navigate to="/" replace />
+  }
+
+  return <FinancePage />
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -73,7 +84,7 @@ function AppRoutes() {
           <Route path="/agents" element={<AgentsRoute />} />
           <Route path="/packages" element={<PackagesRoute />} />
           <Route path="/purchases" element={<PurchasesRoute />} />
-          <Route path="/finance" element={<RoleRoute roles={['super_admin', 'finance']} />} />
+          <Route path="/finance" element={<FinanceRoute />} />
           <Route path="/campaigns" element={<RoleRoute roles={['super_admin', 'support']} />} />
         </Route>
       </Route>
