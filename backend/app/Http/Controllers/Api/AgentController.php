@@ -11,6 +11,15 @@ class AgentController extends Controller
 {
     public function index(Request $request)
     {
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'organization_id' => ['sometimes', 'integer', 'exists:organizations,id'],
+            'status' => ['sometimes', Rule::in(['active', 'inactive'])],
+            'direction' => ['sometimes', Rule::in(['inbound', 'outbound'])],
+            'call_type' => ['sometimes', Rule::in(['sip', 'web'])],
+            'search' => ['sometimes', 'string', 'max:255'],
+        ]);
+
         $agents = Agent::with('organization')
             ->when($request->filled('search'), function ($query) use ($request) {
                 $search = $request->search;
@@ -23,18 +32,18 @@ class AgentController extends Controller
                         });
                 });
             })
-            ->when($request->filled('organization_id'), function ($query) use ($request) {
-                $query->where('organization_id', $request->organization_id);
-            })
-            ->when($request->filled('status'), function ($query) use ($request) {
-                $query->where('status', $request->status);
-            })
-            ->when($request->filled('direction'), function ($query) use ($request) {
-                $query->where('direction', $request->direction);
-            })
-            ->when($request->filled('call_type'), function ($query) use ($request) {
-                $query->where('call_type', $request->call_type);
-            })
+            ->when($request->filled('organization_id'), fn ($query) =>
+                $query->where('organization_id', $request->organization_id)
+            )
+            ->when($request->filled('status'), fn ($query) =>
+                $query->where('status', $request->status)
+            )
+            ->when($request->filled('direction'), fn ($query) =>
+                $query->where('direction', $request->direction)
+            )
+            ->when($request->filled('call_type'), fn ($query) =>
+                $query->where('call_type', $request->call_type)
+            )
             ->latest()
             ->paginate($request->integer('per_page', 10));
 
@@ -60,8 +69,12 @@ class AgentController extends Controller
                 'string',
                 'max:30',
             ],
-            'system_prompt' => ['nullable', 'string'],
+            'system_prompt' => ['nullable', 'string', 'max:10000'],
         ]);
+
+        if (empty($validated['call_transfer_enabled'])) {
+            $validated['call_transfer_number'] = null;
+        }
 
         $agent = Agent::create($validated);
 
@@ -91,9 +104,21 @@ class AgentController extends Controller
             'direction' => ['sometimes', 'required', Rule::in(['inbound', 'outbound'])],
             'call_type' => ['sometimes', 'required', Rule::in(['sip', 'web'])],
             'call_transfer_enabled' => ['sometimes', 'boolean'],
-            'call_transfer_number' => ['sometimes', 'nullable', 'string', 'max:30'],
-            'system_prompt' => ['sometimes', 'nullable', 'string'],
+            'call_transfer_number' => [
+                'nullable',
+                'required_if:call_transfer_enabled,true',
+                'string',
+                'max:30',
+            ],
+            'system_prompt' => ['sometimes', 'nullable', 'string', 'max:10000'],
         ]);
+
+        $transferEnabled = $validated['call_transfer_enabled']
+            ?? $agent->call_transfer_enabled;
+
+        if (!$transferEnabled) {
+            $validated['call_transfer_number'] = null;
+        }
 
         $agent->update($validated);
 
