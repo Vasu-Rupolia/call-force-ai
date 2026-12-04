@@ -13,6 +13,7 @@ import {
   Menu,
   X,
   PhoneCall,
+  CreditCard
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 
@@ -24,6 +25,8 @@ const navigation = [
   { label: 'Purchases', path: '/purchases', icon: Receipt, roles: ['super_admin', 'finance', 'support'] },
   { label: 'Finance', path: '/finance', icon: Wallet, roles: ['super_admin', 'finance'] },
   { label: 'Campaigns', path: '/campaigns', icon: Megaphone, roles: ['super_admin', 'support'] },
+  { label: 'Buy Credits', path: '/checkout', icon: CreditCard, roles: ['super_admin'],
+},
 ]
 
 export default function AdminLayout() {

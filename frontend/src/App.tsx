@@ -10,6 +10,7 @@ import PackagesPage from './pages/PackagesPage'
 import PurchasesPage from './pages/PurchasesPage'
 import FinancePage from './pages/FinancePage'
 import CampaignsPage from './pages/CampaignsPage'
+import CheckoutPage from './pages/CheckoutPage'
 
 function OrganizationsRoute() {
   const { user } = useAuth()
@@ -71,6 +72,16 @@ function CampaignsRoute() {
   return <CampaignsPage />
 }
 
+function CheckoutRoute() {
+  const { user } = useAuth()
+
+  if (!user || user.role !== 'super_admin') {
+    return <Navigate to="/" replace />
+  }
+
+  return <CheckoutPage />
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -86,6 +97,7 @@ function AppRoutes() {
           <Route path="/purchases" element={<PurchasesRoute />} />
           <Route path="/finance" element={<FinanceRoute />} />
           <Route path="/campaigns" element={<CampaignsRoute />} />
+          <Route path="/checkout" element={<CheckoutRoute />} />
         </Route>
       </Route>
 
