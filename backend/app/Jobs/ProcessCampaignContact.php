@@ -2,8 +2,10 @@
 
 namespace App\Jobs;
 
+use App\Models\Call;
 use App\Models\Campaign;
 use App\Models\CampaignContact;
+use App\Services\Dialers\SimulatedDialer;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -17,12 +19,10 @@ class ProcessCampaignContact implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    // Lock contention can release and retry the job indefinitely.
     public int $tries = 0;
 
     public int $timeout = 30;
 
-    // Actual exceptions are limited to three.
     public int $maxExceptions = 3;
 
     private const MAX_CONCURRENT_CALLS = 3;
@@ -31,16 +31,14 @@ class ProcessCampaignContact implements ShouldQueue
 
     public function __construct(public int $contactId) {}
 
-    public function handle(): void
+    public function handle(SimulatedDialer $dialer): void
     {
-        // Prevent duplicate jobs from processing the same contact.
         $contactLock = Cache::lock(
             "campaign-contact-{$this->contactId}",
             self::LOCK_SECONDS
         );
 
         if (!$contactLock->get()) {
-            // Do not discard the job when another worker owns the lock.
             $this->release(5);
             return;
         }
@@ -61,7 +59,6 @@ class ProcessCampaignContact implements ShouldQueue
 
             $organizationId = $contact->campaign->organization_id;
 
-            // Allow a maximum of three concurrent calls per organization.
             for (
                 $slot = 1;
                 $slot <= self::MAX_CONCURRENT_CALLS;
@@ -83,7 +80,7 @@ class ProcessCampaignContact implements ShouldQueue
                 return;
             }
 
-            $this->processCall();
+            $this->processCall($dialer);
 
         } finally {
             if ($organizationLock) {
@@ -94,7 +91,7 @@ class ProcessCampaignContact implements ShouldQueue
         }
     }
 
-    private function processCall(): void
+    private function processCall(SimulatedDialer $dialer): void
     {
         $campaignId = CampaignContact::whereKey($this->contactId)
             ->value('campaign_id');
@@ -103,8 +100,7 @@ class ProcessCampaignContact implements ShouldQueue
             return;
         }
 
-        // Lock campaign first, then contact, consistently.
-        $contactData = DB::transaction(function () use ($campaignId) {
+        $callData = DB::transaction(function () use ($campaignId) {
             $campaign = Campaign::whereKey($campaignId)
                 ->lockForUpdate()
                 ->first();
@@ -150,41 +146,51 @@ class ProcessCampaignContact implements ShouldQueue
                 return null;
             }
 
+            // Reuse an existing in-progress call if the job is retried.
+            $call = Call::where('campaign_contact_id', $contact->id)
+                ->where('status', 'in_progress')
+                ->latest('id')
+                ->first();
+
+            if (!$call) {
+                $call = Call::create([
+                    'organization_id' => $campaign->organization_id,
+                    'agent_id' => $campaign->agent_id,
+                    'campaign_id' => $campaign->id,
+                    'campaign_contact_id' => $contact->id,
+                    'phone_number' => $contact->phone_number,
+                    'direction' => 'outbound',
+                    'provider' => 'simulated',
+                    'status' => 'in_progress',
+                    'duration_seconds' => 0,
+                    'credits_used' => 0,
+                    'cost' => 0,
+                    'revenue' => 0,
+                    'started_at' => now(),
+                ]);
+            }
+
             return [
-                'contact_id' => $contact->id,
                 'campaign_id' => $campaign->id,
+                'contact_id' => $contact->id,
+                'call_id' => $call->id,
+                'phone_number' => $contact->phone_number,
             ];
         });
 
-        if (!$contactData) {
+        if (!$callData) {
             return;
         }
 
-        // Simulated dialer processing.
-        sleep(2);
+        $result = $dialer->dial($callData['phone_number']);
 
-        $result = random_int(1, 100);
+        $this->finishCall($callData, $result);
+    }
 
-        if ($result <= 75) {
-            $status = 'completed';
-            $duration = random_int(30, 300);
-        } elseif ($result <= 85) {
-            $status = 'no_answer';
-            $duration = 0;
-        } elseif ($result <= 93) {
-            $status = 'busy';
-            $duration = 0;
-        } else {
-            $status = 'failed';
-            $duration = 0;
-        }
-
-        DB::transaction(function () use (
-            $contactData,
-            $status,
-            $duration
-        ) {
-            $campaign = Campaign::whereKey($contactData['campaign_id'])
+    private function finishCall(array $callData, array $result): void
+    {
+        DB::transaction(function () use ($callData, $result) {
+            $campaign = Campaign::whereKey($callData['campaign_id'])
                 ->lockForUpdate()
                 ->first();
 
@@ -192,21 +198,45 @@ class ProcessCampaignContact implements ShouldQueue
                 return;
             }
 
-            $contact = CampaignContact::whereKey($contactData['contact_id'])
+            $contact = CampaignContact::whereKey($callData['contact_id'])
                 ->lockForUpdate()
                 ->first();
 
-            if (!$contact || $contact->status !== 'calling') {
+            $call = Call::whereKey($callData['call_id'])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$contact || !$call || $call->status !== 'in_progress') {
                 return;
             }
 
             if ($campaign->status === 'paused') {
-                $contact->update(['status' => 'queued']);
+                $contact->update([
+                    'status' => 'queued',
+                    'failure_reason' => null,
+                ]);
+
+                $call->update([
+                    'status' => 'cancelled',
+                    'ended_at' => now(),
+                    'failure_reason' => 'Campaign was paused during dialing.',
+                ]);
+
                 return;
             }
 
             if ($campaign->status === 'stopped') {
-                $contact->update(['status' => 'stopped']);
+                $contact->update([
+                    'status' => 'stopped',
+                    'failure_reason' => 'Campaign stopped.',
+                ]);
+
+                $call->update([
+                    'status' => 'cancelled',
+                    'ended_at' => now(),
+                    'failure_reason' => 'Campaign was stopped during dialing.',
+                ]);
+
                 return;
             }
 
@@ -214,13 +244,22 @@ class ProcessCampaignContact implements ShouldQueue
                 return;
             }
 
+            $status = $result['status'];
+            $duration = (int) $result['duration_seconds'];
+            $failureReason = $result['failure_reason'];
+
+            $call->update([
+                'status' => $status,
+                'duration_seconds' => $duration,
+                'ended_at' => now(),
+                'failure_reason' => $failureReason,
+            ]);
+
             $contact->update([
                 'status' => $status,
                 'duration_seconds' => $duration,
                 'called_at' => now(),
-                'failure_reason' => $status === 'failed'
-                    ? 'Simulated dialer failure.'
-                    : null,
+                'failure_reason' => $failureReason,
             ]);
 
             $campaign->increment('processed_contacts');
@@ -239,7 +278,10 @@ class ProcessCampaignContact implements ShouldQueue
 
     private function completeCampaignIfFinished(Campaign $campaign): void
     {
-        if ($campaign->processed_contacts >= $campaign->total_contacts) {
+        if (
+            $campaign->processed_contacts >= $campaign->total_contacts
+            && $campaign->status === 'running'
+        ) {
             $campaign->update([
                 'status' => 'completed',
                 'completed_at' => now(),
@@ -273,9 +315,21 @@ class ProcessCampaignContact implements ShouldQueue
                 return;
             }
 
+            $call = Call::where('campaign_contact_id', $contact->id)
+                ->where('status', 'in_progress')
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
             if ($campaign->status === 'stopped') {
                 $contact->update([
                     'status' => 'stopped',
+                    'failure_reason' => 'Campaign stopped.',
+                ]);
+
+                $call?->update([
+                    'status' => 'cancelled',
+                    'ended_at' => now(),
                     'failure_reason' => 'Campaign stopped.',
                 ]);
 
@@ -288,6 +342,12 @@ class ProcessCampaignContact implements ShouldQueue
                     'failure_reason' => null,
                 ]);
 
+                $call?->update([
+                    'status' => 'cancelled',
+                    'ended_at' => now(),
+                    'failure_reason' => 'Campaign paused.',
+                ]);
+
                 return;
             }
 
@@ -295,10 +355,18 @@ class ProcessCampaignContact implements ShouldQueue
                 return;
             }
 
+            $reason = 'Dialer job failed: ' . $exception->getMessage();
+
             $contact->update([
                 'status' => 'failed',
-                'failure_reason' => 'Dialer job failed: ' . $exception->getMessage(),
+                'failure_reason' => $reason,
                 'called_at' => now(),
+            ]);
+
+            $call?->update([
+                'status' => 'failed',
+                'ended_at' => now(),
+                'failure_reason' => $reason,
             ]);
 
             $campaign->increment('processed_contacts');

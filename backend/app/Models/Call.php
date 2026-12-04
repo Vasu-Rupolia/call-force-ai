@@ -10,8 +10,11 @@ class Call extends Model
     protected $fillable = [
         'organization_id',
         'agent_id',
+        'campaign_id',
+        'campaign_contact_id',
         'phone_number',
         'direction',
+        'provider',
         'status',
         'duration_seconds',
         'credits_used',
@@ -19,6 +22,7 @@ class Call extends Model
         'revenue',
         'started_at',
         'ended_at',
+        'failure_reason',
     ];
 
     protected function casts(): array
@@ -41,5 +45,15 @@ class Call extends Model
     public function agent(): BelongsTo
     {
         return $this->belongsTo(Agent::class);
+    }
+
+    public function campaign(): BelongsTo
+    {
+        return $this->belongsTo(Campaign::class);
+    }
+
+    public function campaignContact(): BelongsTo
+    {
+        return $this->belongsTo(CampaignContact::class);
     }
 }
