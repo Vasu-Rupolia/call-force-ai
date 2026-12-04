@@ -48,6 +48,11 @@ Route::middleware('auth:sanctum')->group(function () {
         [CheckoutController::class, 'store']
     );
 
+    Route::middleware('role:super_admin')->post(
+        '/checkout/verify',
+        [CheckoutController::class, 'verify']
+    );
+
     // Purchase history
     Route::middleware('role:super_admin,finance,support')->group(function () {
         Route::get('/package-purchases', [
