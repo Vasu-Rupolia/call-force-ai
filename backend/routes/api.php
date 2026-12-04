@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\PackagePurchaseController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\CampaignController;
+use App\Http\Controllers\Api\CallsController;
 
 Route::post('/login', [AuthController::class, 'login']);
 
@@ -81,5 +82,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/campaigns/{campaign}/stop', [CampaignController::class, 'stop']);
         Route::get('/campaigns/{campaign}/progress', [CampaignController::class, 'progress']);
         Route::get('/campaigns/{campaign}/contacts', [CampaignController::class, 'contacts']);
+    });
+
+    Route::middleware('role:super_admin,support,finance')->group(function () {
+        Route::get('/calls', [CallsController::class, 'index']);
+        Route::get('/calls/{call}', [CallsController::class, 'show']);
     });
 });
